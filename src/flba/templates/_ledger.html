@@ -205,6 +205,7 @@
       showall.style.display = (capped && hit.length > CAP) ? '' : 'none';
       showall.firstChild.textContent = 'SHOW ALL ' + hit.length.toLocaleString() + ' →';
     }
+    keep();
   }
 
   function marks() {
@@ -344,21 +345,65 @@
     var url = location.pathname + (year === FIRST ? '' : '?year=' + year) + location.hash;
     if (history.replaceState) history.replaceState(null, '', url);
   }
-  // The year a link brought the reader here with, if it is one this page has.
+  // ------------------------------------------------ coming back to the list
+  // A reader who opens a bill and comes back -- by the back button or by any
+  // link to this page -- finds the list as they left it: the session, the
+  // search, the filter, the order. It is held in sessionStorage, so it
+  // belongs to this tab, is never sent anywhere, and a new tab starts fresh.
+  // The session is shared by every list on the site; the rest is this
+  // page's own. "/" and "/index.html" are the same page: the site's own
+  // links say index.html, a typed address does not.
+  var KEPT = 'kyl-list:' + location.pathname.replace(/index\.html$/, ''),
+      KEPT_YEAR = 'kyl-year';
+  function stored(k) {
+    try { return sessionStorage.getItem(k); } catch (e) { return null; }
+  }
+  function keep() {
+    try {
+      sessionStorage.setItem(KEPT, JSON.stringify(
+        {q: q.value, o: outcome, noun: noun, k: key, d: dir, c: capped}));
+      if (sel) sessionStorage.setItem(KEPT_YEAR, year);
+    } catch (e) {}
+  }
+  function known(y) { return y === 'all' || YEARS.indexOf(y) >= 0; }
+  var kept = null;
+  try { kept = JSON.parse(stored(KEPT) || 'null'); } catch (e) {}
+
+  // A year in the address wins: a link was made to show it. Without one,
+  // the year the reader last had on screen.
   var want = new URLSearchParams(location.search).get('year');
-  if (!(want === 'all' || YEARS.indexOf(want) >= 0)) want = null;
+  if (!known(want)) want = null;
   if (sel) {
     var pickLabel = document.querySelector('[data-year-pick]');
     if (pickLabel) pickLabel.hidden = false;
     sel.addEventListener('change', function () {
       setYear(sel.value); remember(); draw();
     });
-    if (want && want !== FIRST) { setYear(want); draw(); }
+    if (!want && known(stored(KEPT_YEAR))) want = stored(KEPT_YEAR);
+    if (want && want !== FIRST) setYear(want);
     others(year);
   } else {
     // One session here and so no picker, but a reader who came looking at
     // every year keeps every year's chips.
     others(want || year);
+  }
+  if (kept) {
+    q.value = typeof kept.q === 'string' ? kept.q : '';
+    // An order by year only means something with every year showing.
+    if (head.querySelector('th[data-sort="' + kept.k + '"]') &&
+        (kept.k !== 'y' || year === 'all')) {
+      key = kept.k; dir = kept.d === -1 ? -1 : 1;
+    }
+    var o = /^[a-z_]+$/.test(kept.o || '') &&
+            document.querySelector('[data-outcome="' + kept.o + '"]');
+    if (o) select(kept.o, kept.noun || labelOf(o));
+    recount();               // a filter this year has no bills for falls back to all
+    capped = kept.c !== false;   // after both: picking a filter re-caps the list
+  }
+  wasEmpty = !q.value.trim();
+  if (kept || year !== FIRST) {
+    draw();
+    if (sel) remember();
   }
 
   marks();
