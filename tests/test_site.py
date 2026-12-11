@@ -143,9 +143,15 @@ def test_the_site_is_self_contained(built):
 def test_search_index_matches_the_pages_written(built):
     out, _ = built
     idx = json.loads((out / "search-index.json").read_text())
-    assert len(idx) == 40
+    # Every session in the database is built, each capped at the fixture's 40
+    # and each in its own folder.
+    from collections import Counter
+    from flba.site import bill_dir
+    per = Counter(row["y"] for row in idx)
+    assert per["2026"] == 40
+    assert all(0 < n <= 40 for n in per.values()), per
     for row in idx:
-        assert (out / "bills" / f"{row['n']}.html").exists()
+        assert (out / bill_dir(row["y"]) / f"{row['n']}.html").exists()
         assert {"n", "l", "t", "o", "d", "s"} <= set(row)
 
 
@@ -541,12 +547,15 @@ def test_the_listing_shows_the_bare_number_and_still_finds_the_full_one(built):
     the bill the column shows as "HB 21"."""
     import sqlite3
     out, _ = built
-    idx = {r["n"]: r for r in json.loads((out / "search-index.json").read_text())}
-    labels = dict(sqlite3.connect(str(DB)).execute(
-        "SELECT num, label FROM bill WHERE session='2026'"))
+    # Bill numbers start again each session, so a bill is a session and a
+    # number.
+    idx = {(r["y"], r["n"]): r
+           for r in json.loads((out / "search-index.json").read_text())}
+    labels = {(s, n): label for s, n, label in sqlite3.connect(str(DB)).execute(
+        "SELECT session, num, label FROM bill")}
     carried = 0
-    for n, r in idx.items():
-        full = labels[n]
+    for key, r in idx.items():
+        full = labels[key]
         assert r["l"] == full.rsplit("/", 1)[-1], full
         assert full.lower() in r["s"], f"{full} is no longer searchable"
         carried += "/" in full
@@ -555,11 +564,12 @@ def test_the_listing_shows_the_bare_number_and_still_finds_the_full_one(built):
 
 def test_the_browser_tab_names_the_bill_not_its_committee_history(built):
     from bs4 import BeautifulSoup
+    from flba.site import bill_dir
     out, _ = built
     idx = json.loads((out / "search-index.json").read_text())
     seen = 0
     for r in idx:
-        page = out / "bills" / f"{r['n']}.html"
+        page = out / bill_dir(r["y"]) / f"{r['n']}.html"
         soup = BeautifulSoup(page.read_text(encoding="utf-8"), "lxml")
         title = soup.title.string
         assert "CS/" not in title, title
@@ -628,7 +638,10 @@ def test_both_listings_offer_the_same_search_and_sorting(built):
     for page in (out / "index.html", widest(out / "area"), widest(out / "member")):
         soup = _listing(page)
         cols = [th["data-sort"] for th in soup.select("#billtable thead th[data-sort]")]
-        assert cols == ["n", "t", "f", "d"], f"{page.name}: {cols}"
+        # The year column is in every listing and hidden until the reader
+        # asks for every year at once, so the rows still carry four cells.
+        assert cols == ["y", "n", "t", "f", "d"], f"{page.name}: {cols}"
+        assert soup.select_one('#billtable thead th[data-sort="y"]').has_attr("hidden")
         assert soup.select_one("#q"), f"{page.name} has no search box"
         assert soup.select_one("#rows"), f"{page.name} ships no rows to sort"
         rows = soup.select("#billtable tbody tr")
@@ -639,12 +652,13 @@ def test_both_listings_offer_the_same_search_and_sorting(built):
 
 def test_an_area_listing_carries_only_that_areas_bills(built):
     out, _ = built
-    idx = {r["n"]: r for r in json.loads((out / "search-index.json").read_text())}
+    idx = {(r["y"], r["n"]): r
+           for r in json.loads((out / "search-index.json").read_text())}
     for page in (out / "area").glob("*.html"):
         soup = _listing(page)
         area = soup.h1.get_text(strip=True)
         rows = json.loads(soup.select_one("#rows").string or "[]")
-        assert all(idx[r["n"]]["a"] == area for r in rows), page.name
+        assert all(idx[r["y"], r["n"]]["a"] == area for r in rows), page.name
 
 
 def test_a_rebuild_on_another_day_touches_only_the_pages_about_the_day(
@@ -711,15 +725,22 @@ def test_every_disposition_filter_offered_can_actually_match_something(built):
 
 
 def _member_links(out):
-    """Which bills name which member, read off the bill pages themselves."""
+    """Which bills each member filed, read off the bill pages themselves, as
+    (session, number) pairs across every session built. Only the FILED BY row
+    counts: a member page lists what they filed, not what they signed on to,
+    so a co-sponsor's link is not a claim the page has to honour."""
     from bs4 import BeautifulSoup
+    from flba.site import bill_dir
+    idx = json.loads((out / "search-index.json").read_text())
     filed: dict = {}
-    for page in (out / "bills").glob("*.html"):
-        if page.stem.endswith(SUBPAGES):
-            continue
-        soup = BeautifulSoup(page.read_text(encoding="utf-8"), "html.parser")
-        for a in soup.select('.factledger .row .v a[href^="../member/"]'):
-            filed.setdefault(a["href"].split("/")[-1], set()).add(int(page.stem))
+    for session in sorted({r["y"] for r in idx}):
+        for page in (out / bill_dir(session)).glob("*.html"):
+            if page.stem.endswith(SUBPAGES):
+                continue
+            soup = BeautifulSoup(page.read_text(encoding="utf-8"), "html.parser")
+            for a in soup.select('.factledger .filer > a[href*="member/"]'):
+                filed.setdefault(a["href"].split("/")[-1], set()).add(
+                    (session, int(page.stem)))
     return filed
 
 
@@ -731,7 +752,8 @@ def test_a_member_page_lists_every_bill_that_names_them_and_no_others(built):
     assert filed, "no bill named a member"
     for name, nums in filed.items():
         soup = _listing(out / "member" / name)
-        listed = {r["n"] for r in json.loads(soup.select_one("#rows").string)}
+        listed = {(r["y"], r["n"])
+                  for r in json.loads(soup.select_one("#rows").string)}
         assert listed == nums, f"{name}: {sorted(listed ^ nums)}"
 
 

@@ -51,7 +51,9 @@ def test_a_payload_names_bills_and_nothing_more(db, tmp_path):
     from flba.digest import build
     doc = build(db, "2026", tmp_path, "weekly", today=date(2025, 10, 1), days=30)
     assert doc and doc["bills"]
-    allowed = {"num", "label", "title", "area", "area_slug", "one_line"}
+    # "path" is where the bill's page is: numbers start again each session,
+    # so the number alone does not find it.
+    allowed = {"num", "path", "label", "title", "area", "area_slug", "one_line"}
     for b in doc["bills"]:
         assert set(b) == allowed, set(b) - allowed
         assert isinstance(b["num"], int)
