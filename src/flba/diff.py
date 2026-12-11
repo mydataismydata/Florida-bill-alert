@@ -8,7 +8,10 @@ ten seconds by anyone holding the bill.
 
 The convention is identical in both chambers, but it is encoded differently:
 
-  Senate  HTML with <u class="Insert"> and <s class="Remove">. Trivial.
+  Senate  HTML. Through 2026, <u class="Insert"> and <s class="Remove">
+          inside a <pre>. From 2027 the page is a Word export that places
+          every run of text at fixed coordinates and draws the underline or
+          strikethrough as a separate rule, much as the House PDF does.
   House   PDF only. Body text is black, so colour is no help; the formatting
           is drawn as thin rules over the glyphs. A rule below the baseline is
           an underline, one through the middle is a strikethrough.
@@ -135,8 +138,10 @@ def parse_senate_html(html: str) -> BillDiff:
     from bs4 import BeautifulSoup, NavigableString
 
     soup = BeautifulSoup(html, "lxml")
-    body = soup.find("pre") or soup.find("body") or soup
     diff = BillDiff(source="senate-html")
+    if soup.select_one("span.awspan"):
+        return _parse_senate_positioned(soup, diff)
+    body = soup.find("pre") or soup.find("body") or soup
 
     chars: list[tuple[str, str]] = []
     for node in body.descendants:
@@ -148,19 +153,7 @@ def parse_senate_html(html: str) -> BillDiff:
         chars.extend((kind, ch) for ch in str(node))
 
     def flush(row, line_no):
-        run_kind, run = None, []
-        for kind, ch in row:
-            if kind != run_kind and run:
-                text = re.sub(r"\s+", " ", "".join(run)).strip()
-                if text:
-                    diff.segments.append(Segment(run_kind, text, line_no))
-                run = []
-            run_kind = kind
-            run.append(ch)
-        if run:
-            text = re.sub(r"\s+", " ", "".join(run)).strip()
-            if text:
-                diff.segments.append(Segment(run_kind, text, line_no))
+        _flush_row(diff, row, line_no)
 
     line_no, row = None, []
     for kind, ch in chars:
@@ -177,6 +170,88 @@ def parse_senate_html(html: str) -> BillDiff:
                 row = []                      # the number is not bill text
     flush(row, line_no)
 
+    return diff
+
+
+def _flush_row(diff, row, line_no, page=None):
+    """Turn one printed line of (kind, character) pairs into segments."""
+    run_kind, run = None, []
+    for kind, ch in list(row) + [(None, "")]:
+        if kind != run_kind and run:
+            text = re.sub(r"\s+", " ", "".join(run)).strip()
+            if text:
+                diff.segments.append(Segment(run_kind, text, line_no, page))
+            run = []
+        run_kind = kind
+        run.append(ch)
+
+
+# The 2027 export. Each run of text is a span placed by `left` and `top`
+# inside nested boxes that are themselves placed the same way, so a run's
+# place on the page is the sum up the tree. Underlines and strikethroughs are
+# empty boxes with a top border: on SB 82 (2027) the underline sits 0.94 of a
+# line-height below the top of its run and the strikethrough 0.51, the same
+# two clusters the House PDF shows.
+_PT = re.compile(r"(?:^|;)\s*(left|top|width|line-height)\s*:\s*(-?[\d.]+)pt")
+_CHAR_W = 7.2                # 12pt Courier New, the font the export declares
+_ROW_TOL = 2.0               # runs this close in height are one printed line
+
+
+def _box(tag) -> dict:
+    return {k: float(v) for k, v in _PT.findall(tag.get("style") or "")}
+
+
+def _parse_senate_positioned(soup, diff: BillDiff) -> BillDiff:
+    for page_no, page in enumerate(soup.select("div.awpage"), start=1):
+        spans, rules = [], []
+
+        def walk(node, x, y):
+            for child in node.find_all(True, recursive=False):
+                style, box = child.get("style") or "", _box(child)
+                cx, cy = x + box.get("left", 0.0), y + box.get("top", 0.0)
+                if child.name == "span":
+                    spans.append({"x": cx, "y": cy, "text": child.get_text(),
+                                  "h": box.get("line-height", 13.59)})
+                elif "clip:" in style:
+                    continue             # running header and footer, whose
+                                         # legend is itself struck and underlined
+                elif "border-top" in style:
+                    rules.append((cx, cy, box.get("width", 0.0)))
+                else:
+                    walk(child, cx, cy)
+
+        walk(page, 0.0, 0.0)
+
+        def kind_of(sp):
+            for rx, ry, rw in rules:
+                frac = (ry - sp["y"]) / sp["h"]
+                if rx - 0.5 <= sp["x"] < rx + rw - 0.5 and 0.2 < frac < 1.3:
+                    return DELETE if frac < STRIKE_MAX_FRAC else INSERT
+            return PLAIN
+
+        rows: list[list[dict]] = []
+        for sp in sorted(spans, key=lambda s: (s["y"], s["x"])):
+            if rows and abs(rows[-1][0]["y"] - sp["y"]) <= _ROW_TOL:
+                rows[-1].append(sp)
+            else:
+                rows.append([sp])
+
+        for spans_in_row in rows:
+            spans_in_row.sort(key=lambda s: s["x"])
+            line_no = None
+            first = spans_in_row[0]
+            if first["x"] < LINENO_MAX_X and first["text"].strip().isdigit():
+                line_no = int(first["text"])
+                spans_in_row = spans_in_row[1:]
+            row, end = [], None
+            for sp in spans_in_row:
+                # columns of a table are set apart by position, not by spaces
+                if end is not None and sp["x"] - end >= _CHAR_W:
+                    row.append((PLAIN, " "))
+                kind = kind_of(sp)
+                row.extend((kind, ch) for ch in sp["text"])
+                end = sp["x"] + _CHAR_W * len(sp["text"])
+            _flush_row(diff, row, line_no, page_no)
     return diff
 
 

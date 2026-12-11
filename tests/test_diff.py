@@ -173,3 +173,29 @@ def test_legend_is_not_mistaken_for_content():
     joined = " ".join(s.text for s in d.insertions + d.deletions).lower()
     assert "are deletions" not in joined
     assert "coding:" not in joined
+
+
+# --- Senate HTML, 2027 layout ---------------------------------------------
+
+def test_senate_positioned_layout_reads_rules_as_marks():
+    # the shape of SB 82 (2027) line 17: runs placed by coordinates, with the
+    # underline and the strikethrough drawn as separate boxes
+    sp = '<span class="awspan" style="{c}left:{x}pt; top:24.21pt; line-height:13.59pt;">{t}</span>'
+    rule = '<div class="awdiv" style="left:{x}pt; top:{y}pt; width:{w}pt; height:0pt; border-top:solid 0.75pt #000;"></div>'
+    html = ('<div class="awdiv awpage"><div class="awdiv" style="left:72pt; top:171pt;">'
+            '<div class="awdiv" style="left:0pt; top:0pt; clip:rect(0pt,1pt,1pt,0pt);">'
+            + sp.format(c="", x=0, t="Page 1 of 1") + '</div>'
+            '<div class="awdiv" style="left:36pt; top:247pt;">'
+            + sp.format(c="", x=-68.4, t="17")
+            + sp.format(c="", x=-36, t="constitutes a ")
+            + sp.format(c="color:#2d862d; ", x=64.82, t="felony")
+            + sp.format(c="", x=108.02, t=" ")
+            + sp.format(c="color:#c70000; ", x=115.22, t="misdemeanor")
+            + sp.format(c="", x=194.44, t=" of the ")
+            + rule.format(x=64.82, y=36.99, w=43.21)
+            + rule.format(x=115.22, y=31.14, w=79.21)
+            + '</div></div></div>')
+    d = parse_senate_html(html)
+    assert [(s.kind, s.text, s.line) for s in d.segments] == [
+        ("plain", "constitutes a", 17), ("insert", "felony", 17),
+        ("delete", "misdemeanor", 17), ("plain", "of the", 17)]
