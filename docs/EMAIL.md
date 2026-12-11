@@ -99,6 +99,11 @@ stops. The analysis box pulls those on its next run; nothing on the public side
 can reach inward. That is the one place where a public action leads to work on
 the private machine, and it is deliberately a queue rather than a call.
 
+The bill page sends the form from script and stays put: the button turns to
+"Requested" and is disabled for that reader (remembered in their browser), and
+a toast says "Request queued for the next scheduled analysis." Without script
+the form posts and `request-analysis.php` answers with a page.
+
 ```
   public server                         analysis box
   -------------                         ------------

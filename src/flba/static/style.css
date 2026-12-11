@@ -646,3 +646,5 @@ form.inline { margin-left: auto; display: flex; gap: 8px; align-items: center;
   flex-wrap: wrap; }
 form.inline input { font-size: 12px; padding: 8px 10px; min-width: 15rem; }
 form.inline .btn { padding: 8px 14px; font-size: 10px; letter-spacing: .14em; }
+/* Requested: done, not busy. */
+form.inline .btn:disabled, form.inline input:disabled { cursor: default; }

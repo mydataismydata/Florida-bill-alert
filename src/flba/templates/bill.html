@@ -99,7 +99,7 @@
         {% if not ai %}
         {# Writes a row on the public server. The analysis box pulls it on its
            next run -- there is no path from here inward. #}
-        <form method="post" action="{{ root }}request-analysis.php" class="inline">
+        <form method="post" action="{{ root }}request-analysis.php" class="inline" data-request>
           <input type="hidden" name="session" value="{{ session }}">
           <input type="hidden" name="num" value="{{ b.num }}">
           <input type="email" name="email" placeholder="you@example.com (optional)"
@@ -216,6 +216,86 @@
 </div>
 
 {{ names.drawer() }}
+
+{% if not ai %}
+<div class="toasts" aria-live="polite" aria-atomic="true"></div>
+<script>
+(function () {
+  // Asking for an analysis stays on the page. Once the server has the
+  // request, the button is put away for this reader -- remembered in this
+  // browser, so opening the bill again does not offer it twice -- and a
+  // toast says what happens next. The page loses the form for everyone once
+  // the analysis is published. Without script the form posts normally and
+  // request-analysis.php answers with a page.
+  var form = document.querySelector('[data-request]');
+  if (!form || !window.fetch || !window.FormData) return;
+  var btn = form.querySelector('button'),
+      mail = form.querySelector('input[type="email"]'),
+      toasts = document.querySelector('.toasts'),
+      KEY = 'kyl-asked:' + form.elements.session.value + '/' + form.elements.num.value,
+      timer;
+
+  function asked() {
+    btn.disabled = true;
+    btn.textContent = 'Requested';
+    if (mail) mail.disabled = true;
+  }
+  try { if (localStorage.getItem(KEY)) asked(); } catch (e) {}
+
+  function clear() { clearTimeout(timer); toasts.textContent = ''; }
+  function toast(ok, message) {
+    clear();
+    var t = document.createElement('div'),
+        head = document.createElement('div'),
+        label = document.createElement('span'),
+        x = document.createElement('button'),
+        p = document.createElement('p');
+    t.className = ok ? 'toast' : 'toast err';
+    head.className = 'th';
+    label.textContent = ok ? 'REQUESTED' : 'NOT SENT';
+    x.type = 'button';
+    x.className = 'x';
+    x.setAttribute('aria-label', 'Dismiss');
+    x.textContent = '×';
+    x.addEventListener('click', clear);
+    p.textContent = message;
+    head.appendChild(label);
+    head.appendChild(x);
+    t.appendChild(head);
+    t.appendChild(p);
+    toasts.appendChild(t);
+    timer = setTimeout(clear, 8000);
+  }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var body = new FormData(form);     // before anything in it is disabled
+    btn.disabled = true;
+    fetch(form.action, {method: 'POST', body: body,
+                        headers: {'Accept': 'application/json'}})
+      .then(function (r) {
+        if (r.status === 429) {        // nginx answers this one itself
+          return {ok: false, message: 'Too many tries from this connection. Wait a minute and try again.'};
+        }
+        return r.json();
+      })
+      .then(function (d) {
+        if (d.ok) {
+          asked();
+          try { localStorage.setItem(KEY, new Date().toISOString().slice(0, 10)); } catch (e) {}
+        } else {
+          btn.disabled = false;
+        }
+        toast(d.ok, d.message);
+      })
+      .catch(function () {
+        btn.disabled = false;
+        toast(false, 'The request could not reach the server. Check the connection and try again.');
+      });
+  });
+})();
+</script>
+{% endif %}
 
 <script>
 (function () {

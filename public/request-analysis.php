@@ -21,6 +21,9 @@ $email   = strtolower(trim((string) ($_POST['email'] ?? '')));
 // A session is a year, and a special session a year and a letter: 2026,
 // 2026A. Anything else is not a page this site has.
 if (!preg_match('/^\d{4}[A-Z]?$/', $session) || $num <= 0 || $num > 999999) {
+    if (wants_json()) {
+        reply(false, 'That is not a bill number.', 400);
+    }
     page('Not a bill', '<div class="slabel">REQUEST</div><p>That is not a bill number.</p>', 400);
 }
 if ($email !== '' && !valid_email($email)) {
@@ -53,6 +56,11 @@ if (!$st->fetch()) {
         ->execute([$session, $num, $email, now()]);
 }
 
+// The bill page's own script: it stays on the page, puts the button away
+// and shows this as a toast.
+if (wants_json()) {
+    reply(true, 'Request queued for the next scheduled analysis.');
+}
 page('Requested', '<div class="slabel">REQUEST</div>'
     . '<p>Noted. This bill goes into the queue for the next analysis run, which is overnight.</p>'
     . ($email ? '<p>We will write to <strong>' . h($email) . '</strong> once, when it is ready, '
