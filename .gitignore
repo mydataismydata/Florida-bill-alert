@@ -14,3 +14,6 @@ public/config.php
 # server-side only: relay credentials, and settings that belong to one machine
 deploy/ovh/msmtprc
 deploy/ovh/docker-compose.override.yml
+
+# local Claude Code tooling
+.claude/
